@@ -3,30 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>نمودار زنده بیت‌کوین</title>
+<title>نمودار بیت‌کوین و RSI</title>
 <style>
-  html, body { height: 100%; margin: 0; background: #131722; }
-  body { box-sizing: border-box; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
-  .tradingview-widget-container, .tradingview-widget-container__widget { height: 100%; width: 100%; }
+  html, body { height: 100%; margin: 0; background: #131722; color: #d1d4dc; font-family: Tahoma, sans-serif; }
+  body { box-sizing: border-box; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); display: flex; flex-direction: column; }
+  nav { display: flex; gap: 6px; padding: 8px; }
+  button { background: #2a2e39; color: inherit; border: 0; border-radius: 4px; padding: 6px 12px; font: inherit; }
+  button[aria-pressed="true"] { background: #2962ff; color: #fff; }
+  #price { flex: 2; min-height: 0; }
+  #info { padding: 4px 8px; font-size: 13px; border-top: 1px solid #2a2e39; }
+  #rsi { flex: 1; min-height: 180px; }
 </style>
 </head>
 <body>
-<div class="tradingview-widget-container" dir="ltr">
-  <div class="tradingview-widget-container__widget"></div>
-  <script src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-  {
-    "autosize": true,
-    "symbol": "BINANCE:BTCUSDT",
-    "interval": "60",
-    "timezone": "Asia/Tehran",
-    "theme": "dark",
-    "style": "1",
-    "locale": "en",
-    "allow_symbol_change": true,
-    "hide_side_toolbar": false,
-    "support_host": "https://www.tradingview.com"
+<nav></nav>
+<div id="price" dir="ltr"></div>
+<div id="info">در حال دریافت RSI…</div>
+<div id="rsi" dir="ltr"></div>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+const frames = [['۱۵ دقیقه','15','15m'], ['۱ ساعت','60','1h'], ['۴ ساعت','240','4h'], ['روزانه','D','1d']];
+let current = frames[1], line, ema;
+const info = document.getElementById('info');
+
+function drawPrice() {
+  const box = document.getElementById('price');
+  box.innerHTML = '<div class="tradingview-widget-container" style="height:100%"><div class="tradingview-widget-container__widget" style="height:100%"></div></div>';
+  const s = document.createElement('script');
+  s.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+  s.text = JSON.stringify({ autosize: true, symbol: 'BINANCE:BTCUSDT', interval: current[1], timezone: 'Asia/Tehran', theme: 'dark', style: '1', locale: 'en', hide_top_toolbar: true, allow_symbol_change: false });
+  box.firstChild.appendChild(s);
+}
+
+if (window.LightweightCharts) {
+  const chart = LightweightCharts.createChart(document.getElementById('rsi'), {
+    autoSize: true,
+    layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
+    grid: { vertLines: { color: '#1f2330' }, horzLines: { visible: false } },
+    timeScale: { timeVisible: true }
+  });
+  line = chart.addLineSeries({ color: '#7e57c2', lineWidth: 2 });
+  ema = chart.addLineSeries({ color: '#f7c948', lineWidth: 1 });
+  [[66.66, '#ef5350'], [50, '#787b86'], [33.33, '#26a69a']].forEach(([price, color]) =>
+    line.createPriceLine({ price, color, lineStyle: 2, lineWidth: 1, axisLabelVisible: true }));
+}
+
+async function loadRsi() {
+  const frame = current;
+  try {
+    const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&limit=1000&interval=' + frame[2]);
+    if (!res.ok) throw new Error(res.status);
+    const k = await res.json();
+    if (frame !== current) return;
+    let gain = 0, loss = 0, avg = null, seed = [];
+    const r = [], e = [];
+    for (let i = 1; i < k.length; i++) {
+      const d = k[i][4] - k[i - 1][4], up = Math.max(d, 0), down = Math.max(-d, 0);
+      if (i <= 14) { gain += up / 14; loss += down / 14; if (i < 14) continue; }
+      else { gain = (gain * 13 + up) / 14; loss = (loss * 13 + down) / 14; }
+      const value = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+      const time = k[i][0] / 1000 + 12600;
+      r.push({ time, value });
+      if (avg === null) {
+        seed.push(value);
+        if (seed.length < 14) continue;
+        avg = seed.reduce((a, b) => a + b) / 14;
+      } else avg += (value - avg) * 2 / 15;
+      e.push({ time, value: avg });
+    }
+    line.setData(r);
+    ema.setData(e);
+    info.textContent = 'RSI 14: ' + r.at(-1).value.toFixed(2) + '  |  EMA 14: ' + avg.toFixed(2);
+  } catch (err) {
+    info.textContent = 'داده RSI دریافت نشد. اینترنت یا دسترسی به بایننس را بررسی کنید.';
   }
-  </script>
-</div>
+}
+
+const nav = document.querySelector('nav');
+frames.forEach(f => {
+  const b = document.createElement('button');
+  b.textContent = f[0];
+  b.setAttribute('aria-pressed', f === current);
+  b.onclick = () => {
+    current = f;
+    [...nav.children].forEach(c => c.setAttribute('aria-pressed', c === b));
+    drawPrice();
+    if (line) loadRsi();
+  };
+  nav.appendChild(b);
+});
+drawPrice();
+if (line) { loadRsi(); setInterval(loadRsi, 5000); }
+else info.textContent = 'کتابخانه نمودار بارگذاری نشد.';
+</script>
 </body>
 </html>
