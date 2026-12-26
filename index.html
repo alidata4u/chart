@@ -6,18 +6,22 @@
 <title>نمودار زنده بیت‌کوین</title>
 <style>
   html, body { height: 100%; margin: 0; background: #131722; }
-  body { box-sizing: border-box; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
-  .tradingview-widget-container, .tradingview-widget-container__widget { height: 100%; width: 100%; }
+  body { display: flex; flex-direction: column; box-sizing: border-box; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+  .tradingview-widget-container { flex: 1; min-height: 0; width: 100%; }
+  .tradingview-widget-container__widget { height: 100%; width: 100%; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; color: #d1d4dc; font: 14px Tahoma, sans-serif; }
+  #bar button { font: inherit; padding: 8px 12px; }
 </style>
 </head>
 <body>
+<div id="bar"><button id="on">فعال کردن زنگ</button><button id="off">قطع صدا</button><span id="st">زنگ خاموش است</span></div>
 <div class="tradingview-widget-container" dir="ltr">
   <div class="tradingview-widget-container__widget"></div>
   <script src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
   {
     "autosize": true,
     "symbol": "BINANCE:BTCUSDT",
-    "interval": "60",
+    "interval": "3",
     "timezone": "Asia/Tehran",
     "theme": "dark",
     "style": "1",
@@ -29,5 +33,46 @@
   }
   </script>
 </div>
+<script>
+const st = document.getElementById('st');
+let audio, ring, lock, prev = null, timer, last = {};
+function beep() {
+  const o = audio.createOscillator();
+  o.frequency.value = 1000; o.type = 'square';
+  o.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.4);
+  if (navigator.vibrate) navigator.vibrate(400);
+}
+function stop() { clearInterval(ring); ring = null; }
+function alarm() { if (!ring) { beep(); ring = setInterval(beep, 800); } }
+async function wake() { try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+async function check() {
+  try {
+    const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=3m&limit=1000', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const k = await res.json();
+    let g = 0, l = 0;
+    for (let i = 1; i < k.length; i++) {
+      const d = k[i][4] - k[i - 1][4], u = Math.max(d, 0), w = Math.max(-d, 0);
+      if (i <= 14) { g += u / 14; l += w / 14; }
+      else { g = (g * 13 + u) / 14; l = (l * 13 + w) / 14; }
+    }
+    const v = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    const candle = k[k.length - 1][0];
+    st.textContent = 'RSI سه‌دقیقه: ' + v.toFixed(2) + ' (هشدار ۴۰ و ۶۰)';
+    for (const x of [40, 60]) {
+      if (prev !== null && (prev - x) * (v - x) <= 0 && prev !== v && last[x] !== candle) {
+        last[x] = candle; alarm();
+      }
+    }
+    prev = v;
+  } catch (e) { st.textContent = 'داده دریافت نشد؛ زنگ فعلاً کار نمی‌کند'; prev = null; }
+}
+document.getElementById('on').onclick = () => {
+  audio = audio || new AudioContext(); audio.resume(); beep(); wake();
+  if (!timer) { check(); timer = setInterval(check, 3000); }
+};
+document.getElementById('off').onclick = stop;
+document.addEventListener('visibilitychange', () => { if (!document.hidden && timer) wake(); });
+</script>
 </body>
 </html>
